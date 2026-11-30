@@ -19,7 +19,7 @@ Genes often appear to respond more strongly in one group than another when compa
 
 Standard interaction tests in small transcriptomic datasets often lack statistical power, resulting in both false negatives and potentially unrobust positive findings.
 
-### [Reference interaction analysis](reference_analysis.html)
+### [Reference interaction analysis and pitfall5](reference_analysis.html)
 
 In this section, we provide a robust meta-analysis of a large RNA-seq dataset consisting of 122 mice under Forced Swim Stress (FSS) paradigm. In this reference analysis, we use contrast-based approach. In Supplementary Note 1, we will discuss coefficient-based approach. The two approaches would give us fairly similar results.
   
