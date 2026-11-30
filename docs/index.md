@@ -15,6 +15,10 @@ In factorial models, regression coefficients can be easily misinterpreted becaus
 
 Genes often appear to respond more strongly in one group than another when comparing fold changes, rankings, or visualization-based summaries. However, such descriptive differences are frequently driven by sampling variability and selection bias rather than true biological differences, especially in small datasets. Robust conclusions about group-specific responses require formal statistical tests, such as interaction analyses, rather than relying on apparent discrepancies in effect size, gene rankings, or methods like RRHO alone.
 
+### [Pitfall 4: Placing too much confidence in small datasets](04_small_dataset_confidence.html)
+
+Standard interaction tests in small transcriptomic datasets often lack statistical power, resulting in both false negatives and potentially unrobust positive findings.
+
 ### [Reference interaction analysis](reference_analysis.html)
 
 In this section, we provide a robust meta-analysis of a large RNA-seq dataset consisting of 122 mice under Forced Swim Stress (FSS) paradigm. In this reference analysis, we use contrast-based approach. In Supplementary Note 1, we will discuss coefficient-based approach. The two approaches would give us fairly similar results.
@@ -22,6 +26,10 @@ In this section, we provide a robust meta-analysis of a large RNA-seq dataset co
 ### [Supplementary Note 1: Coefficient-based approach](supplement_reference_analysis_coefficient_approach.html)
 
 The results presented in the reference interaction analysis were from the contrast-based approach. The same biological questions can also be addressed using the coefficient-based approach. In this section, we repeat the analyses using a coefficient-based formulation of the same experimental design. 
+
+### [Supplementary Note 2: Reassessing the effects of acute stress on the translatome of hippocampal neurons]
+
+Here, we outline the re-analysis of two GEO datasets, GSE100579 and GSE131972, both of which are investigating the effect of acute stress on the translatome (TRAP-seq) of CA3 pyramidal neurons in the mouse hippocampus. For detailed results, see https://github.com/ETHZ-INS/stressTRAPreanalysis.
 
 ### [Supplementary Note 3: Acute restraint stress (ARS) data analysis](supplement_ARS_analysis.html)
   
