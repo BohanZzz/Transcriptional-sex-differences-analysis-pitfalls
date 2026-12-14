@@ -60,7 +60,7 @@ dge <- calcNormFactors(DGEList(assay(se)))
 formula <- as.formula(paste(c("~ 0 + group", grep("^SV[0-9]+$",colnames(colData(se)),value=TRUE)), collapse="+"))
 mm <- model.matrix(formula , data = as.data.frame(colData(se))) 
 dge <- estimateDisp(dge, mm)
-fit <- glmQLFit(dge, mm, pseudocount = 0.5)
+fit <- glmQLFit(dge, mm)
 
 #Define the constrasts to test for:
 contrast <- makeContrasts(
@@ -118,11 +118,9 @@ F_signif <- rownames(Results_F[Results_F$FDR < 0.05, ])
 stress_degs_MFunion <- union(M_signif, F_signif)
 stressed_animals <- se[,se$Condition == "Stress"]$SampleName
 mean_log2fc <- rowMeans(assay(se, "log2FC")[stress_degs_MFunion, stressed_animals])
-filtered_stress_degs_MFunion <- mean_log2fc[abs(mean_log2fc) > 0.1]
 
 DEGs <- list(
   MF_union_stress_degs = stress_degs_MFunion,
-  MF_stress_degs_filtered = filtered_stress_degs_MFunion,
   Interaction_degs_stageR_by_subsetResults = intDEGs)
 
 reference_small_obj = list(se = se, 

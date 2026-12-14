@@ -142,7 +142,7 @@ Perform DEA in each subset independently
 ```{r}
 # For males
 # Compute log2FC changes relative to Ctrls. This assay will later be used for visualization
-se_M <- log2FC(se_M, "corrected", controls=grep("Ctrl", se_M$Condition))
+se_M <- log2FC(se_M, "corrected", controls = grep("Ctrl", se_M$Condition), isLog = TRUE)
 
 # Incorporate Condition and surrogate variables (SVs) into the design matrix
 formula <- paste(grep("^SV[0-9]", colnames(colData(se_M)), value = TRUE), collapse = "+")
@@ -152,7 +152,7 @@ dge_M <- calcNormFactors(DGEList(assay(se_M)))  # calculate TMM normalization fa
 dge_M <- estimateDisp(dge_M, mm)  # estimate dispersion
 
 # Fit quasi-likelihood negative-binomial models
-fit_M <- glmQLFit(dge_M, mm, prior.count = 0.5)
+fit_M <- glmQLFit(dge_M, mm)
 
 Results_stress_M <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_M, "ConditionStress"),Inf))) 
 # Results_stress_M selects "ConditionStress"
@@ -160,20 +160,18 @@ Results_stress_M <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_M, "Conditio
 
 
 # For females: similar approach
-se_F <- log2FC(se_F, "corrected", controls=grep("Ctrl", se_F$Condition))
+se_F <- log2FC(se_F, "corrected", controls=grep("Ctrl", se_F$Condition), isLog = TRUE)
 formula <- paste(grep("^SV[0-9]", colnames(colData(se_F)), value = TRUE), collapse = "+")
 formula <- as.formula(paste0("~", formula, "+Condition"))
 mm <- model.matrix(formula, data = as.data.frame(colData(se_F)))
 dge_F <- calcNormFactors(DGEList(assay(se_F)))
 dge_F <- estimateDisp(dge_F, mm)
-fit_F <- glmQLFit(dge_F, mm, prior.count=0.5)
+fit_F <- glmQLFit(dge_F, mm)
 
 Results_stress_F <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_F, "ConditionStress"),Inf))) 
 # Results_stress_F selects "ConditionStress"
 # Answering the question: is there any Stress effect in females
 ```
-
-Above you can see, we need to change the reference sex to get the results. It's complex and not elegant. In the reference anlaysis, we will introduce the contrast-based method, which allows us to write all the contrasts in one matrix and run the fitting only once.
 
 Now let's compare the DEG lists from two independent analysis 
 
@@ -294,11 +292,11 @@ Surrogate variable analysis to identify hidden sources of unwanted variation
 ```{r}
 set.seed(3)
 
-se_M <- SEtools::svacor(se_M, ~0 + Condition, numSVmethod="leek", method = "vst")
-se_M <- SEtools::svacor(se_M, ~0 + Condition, numSVmethod="be", method = "vst")
+tmp <- SEtools::svacor(se_M, ~0 + Condition, numSVmethod="leek", method = "vst")
+tmp <- SEtools::svacor(se_M, ~0 + Condition, numSVmethod="be", method = "vst")
 
-se_F <- SEtools::svacor(se_F, ~0 + Condition, numSVmethod="leek", method = "vst")
-se_F <- SEtools::svacor(se_F, ~0 + Condition, numSVmethod="be", method = "vst")
+tmp <- SEtools::svacor(se_F, ~0 + Condition, numSVmethod="leek", method = "vst")
+tmp <- SEtools::svacor(se_F, ~0 + Condition, numSVmethod="be", method = "vst")
 
 # Use the suggested number of SVs for each subsets
 
@@ -317,31 +315,30 @@ Perform DEA in both subset independently
 
 ```{r}
 # For males
-se_M <- log2FC(se_M, "corrected", controls=grep("Ctrl", se_M$Condition))
+se_M <- log2FC(se_M, "corrected", controls=grep("Ctrl", se_M$Condition), isLog = TRUE)
 formula <- paste(grep("^SV[0-9]", colnames(colData(se_M)), value = TRUE), collapse = "+")
 formula <- as.formula(paste0("~", formula, "+Condition"))
 mm <- model.matrix(formula, data = as.data.frame(colData(se_M)))
 dge_M <- calcNormFactors(DGEList(assay(se_M)))
 dge_M <- estimateDisp(dge_M, mm)
-fit_M <- glmQLFit(dge_M, mm, prior.count=0.5)
+fit_M <- glmQLFit(dge_M, mm)
 
 Results_stress_M <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_M, "ConditionStress"),Inf))) 
 # Results_stress_M selects "ConditionStress"
-# Answering the question: is there any Stress effect in males (becase male is the reference sex)
-
+# Answering the question: is there any Stress effect in males 
 
 # For females
-se_F <- log2FC(se_F, "corrected", controls=grep("Ctrl", se_F$Condition))
+se_F <- log2FC(se_F, "corrected", controls=grep("Ctrl", se_F$Condition), isLog = TRUE)
 formula <- paste(grep("^SV[0-9]", colnames(colData(se_F)), value = TRUE), collapse = "+")
 formula <- as.formula(paste0("~", formula, "+Condition"))
 mm <- model.matrix(formula, data = as.data.frame(colData(se_F)))
 dge_F <- calcNormFactors(DGEList(assay(se_F)))
 dge_F <- estimateDisp(dge_F, mm)
-fit_F <- glmQLFit(dge_F, mm, prior.count=0.5)
+fit_F <- glmQLFit(dge_F, mm)
 
 Results_stress_F <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_F, "ConditionStress"),Inf))) 
 # Results_stress_F selects "ConditionStress"
-# Answering the question: is there any Stress effect in females (becase female is the reference sex)
+# Answering the question: is there any Stress effect in females
 ```
 
 Compare the DEG lists from two independent analysis 

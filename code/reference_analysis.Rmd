@@ -36,6 +36,8 @@ suppressPackageStartupMessages({
   library(cowplot)
   library(ggrepel)
   library(ggplotify)
+  library(deming)
+  library(ggtext)
 })
 wd <- "/mnt/gapp/work/bohan/transcriptional_sex_difference_analysis_pitfalls/bohan_ver"
 setwd(wd)
@@ -77,7 +79,7 @@ dge <- calcNormFactors(DGEList(assay(se)))
 formula <- as.formula(paste(c("~ 0 + group", grep("^SV[0-9]+$",colnames(colData(se)),value = TRUE)), collapse = "+"))
 mm <- model.matrix(formula , data = as.data.frame(colData(se))) # include SVs in the model matrix
 dge <- estimateDisp(dge, mm)
-fit <- glmQLFit(dge, mm, pseudocount = 0.5)
+fit <- glmQLFit(dge, mm)
 
 # Define the constrasts to test for
 # Here in the contrast-based approach, we can define contrasts explicityly rather than relying on model coefficients
@@ -100,7 +102,7 @@ Results_M <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit, contrast = contras
 Results_F <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit, contrast = contrast[, "F_Stress"]),Inf))) 
 # Difference stress vs no stress in females
 
-Results_sex <- as.data.frame(topTags(glmQLFTest(fit, contrast = contrast[, "F_vs_M_Ctrl"]),Inf)) 
+Results_sex <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit, contrast = contrast[, "F_vs_M_Ctrl"]),Inf)))
 # Difference male vs female in Ctrl samples
 
 Results_interaction <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit, contrast = contrast[,"F_M_Stress"]),Inf)))
@@ -178,15 +180,16 @@ Correlation between interaction logFC and baseline logFC between sexes
 
 ```{r}
 Results_interaction$logFC.Sex <- Results_sex[row.names(Results_interaction), "logFC"]
-Results_interaction$logFC.stressMales <- Results_M[row.names(Results_interaction), "logFC"] 
+Results_interaction$SE.Sex <- Results_sex[row.names(Results_interaction), "SE"]
 
 Results_interaction2 <- Results_interaction[which(Results_interaction$staged.FDR < 0.15 & abs(Results_interaction$logFC) > 0.1),]
 ct <- cor.test(Results_interaction2$logFC, Results_interaction2$logFC.Sex)
+
 fig6c <- ggplot(Results_interaction2, aes(logFC.Sex, logFC)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
   geom_point() + 
-  geom_smooth(formula = y ~ 0 + x, method = "lm") + 
+  geom_deming(Results_interaction2, "logFC.Sex", "logFC", "SE.Sex", "SE", label = FALSE) +
   theme_bw() +
   labs(x = "Baseline logFC between sexes", y = "Sex:Stress interaction logFC") +
   annotate("text", x = -Inf, y = -Inf, label = paste0(" R=", round(ct$estimate,2)," ***\n"), hjust = 0, vjust = 0)
@@ -234,7 +237,7 @@ merge_M_F <- merge_M_F[which(merge_M_F$Row.names %in% intDEGs2 & merge_M_F$prote
 fig6d <- ggplot(merge_M_F, aes(logFC.males, logFC.females)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
-  geom_abline(slope=1) +
+  geom_abline(slope = 1, linetype = "dashed") +
   geom_segment(aes(y=low.females, yend=high.females), color="grey") + 
   geom_segment(aes(x=low.males, xend=high.males), color="grey") + 
   theme_bw() + 
@@ -305,6 +308,12 @@ overlap_gene <- intersect(brivioGenes, intDEGs)
 # Visualization of BrivioGenes in our data:
 merge_M_F <- merge(Results_M, Results_F, by="row.names", suffix=c(".males",".females"))
 merge_M_F_brivio <- merge_M_F[which(merge_M_F$Row.names %in% brivioGenes),]
+# genes to label: large effect in either sex, or overlapping with our interaction genes
+lab_df <- merge_M_F_brivio[which(abs(merge_M_F_brivio$logFC.males) > 0.25 |
+                                 abs(merge_M_F_brivio$logFC.females) > 0.25 |
+                                 merge_M_F_brivio$Row.names %in% overlap_gene), ]
+lab_df$gene <- gsub(".+\\.", "", lab_df$Row.names)
+
 ct <- cor.test(merge_M_F_brivio$logFC.males, merge_M_F_brivio$logFC.females)
 fig6g <- ggplot(merge_M_F_brivio, aes(logFC.males, logFC.females)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
@@ -315,13 +324,12 @@ fig6g <- ggplot(merge_M_F_brivio, aes(logFC.males, logFC.females)) +
   theme_bw() + 
   theme(axis.title = element_text(size = 10)) + 
   geom_point() + 
-  geom_smooth(formula = y ~ 0 + x, method = "lm") + 
-  ggrepel::geom_text_repel(data = merge_M_F_brivio[which(abs(merge_M_F_brivio$logFC.males) > 0.25 | abs(merge_M_F_brivio$logFC.females) > 0.25), ],
-    aes(label = gsub(".+\\.","",Row.names)), max.overlaps = 30, min.segment.length = 0, size = 3) +
-  ggrepel::geom_text_repel(data = merge_M_F_brivio[which(merge_M_F_brivio$Row.names %in% overlap_gene), ],
-    aes(label = gsub(".+\\.","",Row.names)), nudge_x = 0.1, nudge_y = -0.05, max.overlaps = 30, min.segment.length = 0, size = 3) +    
+  geom_deming(merge_M_F_brivio, "logFC.males", "logFC.females", "SE.males", "SE.females", 
+              delta = TRUE, label = FALSE) + # Deming regression
+  ggrepel::geom_text_repel(data = lab_df, aes(label = gene), point.padding = 0.2, max.overlaps = 30, min.segment.length = 0, size = 3) +
   labs(x = "logFC upon Stress in males", y = "logFC upon Stress in females") +
   annotate("text", x = Inf, y = -Inf, label = paste0(" R=", round(ct$estimate, 2), " ***\n"), hjust = 1, vjust = 0)
+
 fig6g
 ```
 
@@ -359,142 +367,151 @@ fig6h <- ggplot(gene_of_interest, aes(Condition, log2FC)) +
 fig6h
 ```
 
-### Fig 6I 
+### Fig 6I & J
 
-In next chunk we ask: does female stress response differ systematically from male response? To answer this, we fit a regression of (female logFC - male logFC) ~ male logFC. We did this in three different gene sets: DEGs from full dataset; balanced DEGs; DEGs from balanced data.
+In next chunk we ask: does female stress response differ systematically from male response? To answer this, we fit a regression of female logFC ~ male logFC and compare it to y = x. We did this in three different gene sets: DEGs from full dataset; balanced DEGs; DEGs from balanced data (Figure 6I). 
+
+In addition, we also test if logFC threshold would affect the regression results (Figure 6J). We select stress-responsive genes with |logFC| > 0.2 in either males or females.
 
 ```{r}
-# Gene set 1. DEGs from differential analysis of the full dataset, both sexes pooled
-merge_M_F <- merge(Results_M, Results_F, by = "row.names", suffix = c(".males",".females"))
-m1 <- merge_M_F[which(merge_M_F$Row.names %in% row.names(Results_stress)[which(Results_stress$FDR < 0.05)]),]
-# Here this gene set is selected form the analysis which is dominated by males (more samples in the data). 
-# So we might have detected more DEGs in males (since we have more power there), which could have led to a bias towards males
-# # Thus we also use two other different gene sets.
-
-# Gene set 2. balanced DEGs. 
-# Take the same number of top male DEGs as female DEGs, to avoid male-dominated gene selection
-balanced_degs <- union(head(row.names(Results_M), sum(Results_F$FDR < 0.05)), row.names(Results_F)[which(Results_F$FDR < 0.05)])  # Since female has less significant genes than male, we extract the number of female DEGs
-m2 <- merge_M_F[which(merge_M_F$Row.names %in% balanced_degs),]
-
-# Gene set 3. DEGs from a sex-balanced dataset
-# Here we select equal number of males and females, then re-run the differential analysis
-# This also removes the power imbalance between sexes
-# To avoid an odd sampling, we do multiple permutations for this, and average the results for final outcome
-n_perm <- 100
 library(BiocParallel)
-register(MulticoreParam(workers = 10))
-set.seed(1234)
-slopes_balanced_data <- bplapply(1:n_perm, function(i){
-  # cat("Round: ", i, "/", n_perm, "\n")
+n_perm <- 100
+bpp <- SnowParam(workers = 10, RNGseed = 1234)   # SnowParam: separate R sessions, pass everything the workers need
 
-  # resample males each iteration
-  # In our data, females only exist in two batches: Privitera.E2 and vonZiegler.E3
-  # To balance also between different batches, we select 2 ctrl males and 3 stress males from Privitera.E1 batch (the reason to select from this batch is that in MDS plot, this batch is the closest one from batch vonZiegler.E3)
+merge_M_F <- merge(Results_M, Results_F, by = "row.names", suffix = c(".males", ".females"))
+
+# Gene set 3 helper: DEGs from a sex-balanced dataset (one random subsample of males per call)
+deg_fun <- function(i, se) {
+  suppressPackageStartupMessages({
+    library(SummarizedExperiment)
+    library(edgeR)
+  })
+  # Females exist only in two batches: Privitera.E2 and vonZiegler.E3.
+  # To balance sexes (and batches), add 2 ctrl + 3 stress males from Privitera.E1
+  # (the batch closest to vonZiegler.E3 in the MDS plot) -> 56 samples, 14 per group.
   batch_with_both_sexes <- colnames(se)[se$Experiment %in% c("vonZiegler.E3", "Privitera.E2")]
-  male_ctrl_Privitera.E1 <- sample(colnames(se)[se$Experiment == "Privitera.E1" & se$group == "Male_Ctrl"], 2, replace = FALSE)
-  male_stress_Privitera.E1 <- sample(colnames(se)[se$Experiment == "Privitera.E1" & se$group == "Male_Stress"], 3, replace = FALSE)
-  se_sub <- se[,c(batch_with_both_sexes, male_ctrl_Privitera.E1, male_stress_Privitera.E1)]
-  # In the end we have 56 samples (14 in each group)
+  male_ctrl   <- sample(colnames(se)[se$Experiment == "Privitera.E1" & se$group == "Male_Ctrl"],   2, replace = FALSE)
+  male_stress <- sample(colnames(se)[se$Experiment == "Privitera.E1" & se$group == "Male_Stress"], 3, replace = FALSE)
+  se_sub <- se[, c(batch_with_both_sexes, male_ctrl, male_stress)]   # 56 samples, 14 per group
 
   # filter
-  mm <- model.matrix(~ 0 + group, data = as.data.frame(colData(se_sub)))
-  dge <- calcNormFactors(DGEList(assay(se_sub)))
+  mm  <- model.matrix(~ 0 + group, data = as.data.frame(colData(se_sub)))
+  dge <- calcNormFactors(DGEList(assay(se_sub, "counts")))
   se_sub <- se_sub[filterByExpr(dge, mm, min.count = 10), ]
 
   # SVA correction
   suppressMessages(suppressWarnings(invisible(capture.output(
     se_sub <- SEtools::svacor(se_sub, ~ 0 + group, n.sv = 2, method = "vst")
   ))))
-  
+
   # DEA
   formula <- as.formula(paste(c("~ 0 + group", grep("^SV[0-9]+$", colnames(colData(se_sub)), value = TRUE)), collapse = "+"))
-  mm <- model.matrix(formula, data = as.data.frame(colData(se_sub)))
-  dge <- calcNormFactors(DGEList(assay(se_sub)))
+  mm  <- model.matrix(formula, data = as.data.frame(colData(se_sub)))
+  dge <- calcNormFactors(DGEList(assay(se_sub, "counts")))
   dge <- estimateDisp(dge, mm)
-  fit_perm <- glmQLFit(dge, mm, prior.count = 0.5)
+  fit_perm <- glmQLFit(dge, mm)
   contrast <- makeContrasts(
     Stress_vs_CTRL = (groupFemale_Stress + groupMale_Stress)/2 - (groupFemale_Ctrl + groupMale_Ctrl)/2,
-    F_M_Stress     = (groupFemale_Stress - groupFemale_Ctrl) - (groupMale_Stress - groupMale_Ctrl),
-    F_vs_M_Ctrl    = groupFemale_Ctrl - groupMale_Ctrl,
-    F_vs_M_Stress    = groupFemale_Stress - groupMale_Stress,
-    F_Stress       = groupFemale_Stress - groupFemale_Ctrl,
-    M_Stress       = groupMale_Stress - groupMale_Ctrl,
+    F_Stress = groupFemale_Stress - groupFemale_Ctrl,
+    M_Stress = groupMale_Stress - groupMale_Ctrl,
     levels = mm)
-  Results_stress <- as.data.frame(topTags(glmQLFTest(fit_perm, contrast = contrast[, "Stress_vs_CTRL"]), Inf))
-  m_perm <- merge_M_F[merge_M_F$Row.names %in% rownames(Results_stress)[Results_stress$FDR < 0.05], ]
+  Results_stress_perm <- as.data.frame(topTags(glmQLFTest(fit_perm, contrast = contrast[, "Stress_vs_CTRL"]), Inf))
+  Results_M_perm  <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_perm, contrast = contrast[, "M_Stress"]), Inf)))
+  Results_F_perm  <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_perm, contrast = contrast[, "F_Stress"]), Inf)))
+  merge_M_F_perm <- merge(Results_M_perm, Results_F_perm, by = "row.names", suffix = c(".males", ".females"))
 
+  # Genes selected in the subsample; their logFCs/SEs also come from the subsample
+  merge_M_F_perm[merge_M_F_perm$Row.names %in% rownames(Results_stress_perm)[Results_stress_perm$FDR < 0.05], ]
+}
+
+deming_perm <- function(i, m_perm, lfc) {
+  m_perm <- m_perm[abs(m_perm$logFC.males) > lfc | abs(m_perm$logFC.females) > lfc, ]
   if (nrow(m_perm) < 5) {
-    return(NA) 
-    cat("Too few DEGs!")}  # skip if too few DEGs
-  
-  # return regression table
-  coef(summary(lm(logFC.females - logFC.males ~ 0 + logFC.males, data = m_perm)))[,-3]
-})
+    return(data.frame(perm = i, Estimate = NA, slope = NA, n = nrow(m_perm), lower = NA, upper = NA))
+  }
+  cbind(perm = i, fit_deming(m_perm, ci = TRUE))
+}
 
-# Summarize
-slopes_balanced_data <- as.data.frame(slopes_balanced_data)  # in this table, each column is one permutation
-colnames(slopes_balanced_data) <- paste0("balancedData_permutation", seq(1:n_perm))
-cat("Median slope:", median(as.numeric(slopes_balanced_data["Estimate",])), "\n")
-cat("Mean slope:", mean(as.numeric(slopes_balanced_data["Estimate",])), "\n")
-cat("All p-values significant:", all(as.numeric(slopes_balanced_data["Pr(>|t|)",]) < 0.05), "\n")
-# For 100 permutations, p-values are all significant
-```
+# Run the subsample DEAs once
+perm_degs <- bplapply(seq_len(n_perm), deg_fun, se = se, BPPARAM = bpp)
 
-```{r}
-# ======== Slope analysis across all three gene sets ========
-# Model: (female logFC - male logFC) ~ male logFC
-# If the slope is significantly non-zero, it means genes with a stronger male stress response also tend to show a bigger male vs. female difference 
-# i.e. the sex difference isn't random noise, it scales with the strength of the response itself. 
-# If the slope were ~0 and non-significant, it would suggest no such relationship
-stats <- as.data.frame(t(sapply(list(full = m1, balancedDEGs = m2), \(x){
-  coef(summary(lm(logFC.females - logFC.males ~ 0 + logFC.males, data = x)))[,-3]  # drop the t-statistic
-  })))
-anno_stat <- paste0(" ", row.names(stats), ": slope=", round(stats[,1], 3), "; p=", round(stats[,3], 4))
-anno_stat <- c(
-  anno_stat,
-  paste0(" balancedData(", n_perm, " permutations):\nmedian slope=", 
-         sprintf("%.3f", median(as.numeric(slopes_balanced_data["Estimate",]))), 
-         "; all p<0.05")
-)
+# ======== start loop ========
+stats_list <- list()   # Deming results for gene sets 1 and 2, per lfc
+perm_list <- list()   # permutation results (gene set 3), per lfc
+m1_list <- list()   # gene set 1 data (for plotting), per lfc
 
-fig6i <- ggplot(m1, aes(logFC.males, logFC.females)) + 
-  geom_vline(xintercept = 0, colour = "darkgray") +
-  geom_hline(yintercept = 0, colour = "darkgray") + 
-  theme_bw() + 
-  coord_cartesian(xlim = c(-2.5, 2.5), ylim = c(-1.5, 2.5)) + 
-  geom_abline(slope = 1) + geom_point(alpha = 0.1, size = 0.3) + 
-  geom_smooth(formula = y ~ 0 + x, method = "lm") +
-  labs(x = "logFC upon Stress in males", y = "logFC upon Stress in females") +
-  theme(axis.title = element_text(size = 10)) + 
-  annotate("text", label = paste0("\n", paste(anno_stat, collapse = "\n")), x = 2.7, y = -Inf, hjust = 1, vjust = -0.25, size = 2.5)
+for (lfc in c(0, 0.2)) {  # lfc = 0: no logFC threshold; lfc = 0.2: |logFC| > 0.2
+
+  # Gene set 1. DEGs from the full dataset (both sexes pooled)
+  m1 <- merge_M_F[merge_M_F$Row.names %in% rownames(Results_stress)[Results_stress$FDR < 0.05], ]
+  m1 <- m1[abs(m1$logFC.males) > lfc | abs(m1$logFC.females) > lfc, ]
+
+  # Gene set 2. Balanced DEGs: all female DEGs + the same number of top male DEGs (same thresholds)
+  f_sig <- rownames(Results_F)[Results_F$FDR < 0.05 & abs(Results_F$logFC) > lfc]
+  Results_M <- Results_M[order(Results_M$PValue), ]  # order by significance
+  m_sig <- rownames(Results_M)[Results_M$FDR < 0.05 & abs(Results_M$logFC) > lfc]
+  balanced_degs <- union(head(m_sig, length(f_sig)), f_sig)
+  m2 <- merge_M_F[merge_M_F$Row.names %in% balanced_degs, ]
+
+  # Deming fits for gene sets 1 and 2
+  stats <- do.call(rbind, lapply(list(full = m1, balancedDEGs = m2), fit_deming))
+  print(stats)
+
+  # Gene set 3. Permutations (same seed -> same subsamples for every lfc)
+  slopes_balanced_data <- do.call(rbind, lapply(seq_len(n_perm), function(i)
+    deming_perm(i, perm_degs[[i]], lfc)))  # each row = one subsample; Estimate = Delta
+
+  # Report
+  cat("\n== |logFC| >", lfc, "==\n")
+  cat("Median \u0394:", median(slopes_balanced_data$Estimate, na.rm = TRUE), "\n")
+  cat("Mean \u0394:", mean(slopes_balanced_data$Estimate, na.rm = TRUE), "\n")
+  cat("95% range:", quantile(slopes_balanced_data$Estimate, c(0.025, 0.975), na.rm = TRUE), "\n")
+  cat("Permutations with CI contains 0:", sum(slopes_balanced_data$lower < 0 & slopes_balanced_data$upper > 0, na.rm = TRUE), "\n")
+
+  # Store
+  key <- as.character(lfc)
+  m1_list[[key]] <- m1  # for visualization
+  stats_list[[key]] <- cbind(lfc = lfc, gene_set = rownames(stats), stats)
+  perm_list[[key]]  <- cbind(lfc = lfc, slopes_balanced_data)
+}
+
+stats_all <- do.call(rbind, stats_list)   # one row per lfc x gene set
+perm_all  <- do.call(rbind, perm_list)    # one row per lfc x permutation
+rownames(stats_all) <- rownames(perm_all) <- NULL
+stats_all
+
+# ======== Figure ========
+# m1: gene set 1 data; stats: Deming table (gene sets 1, 2); perm: permutation table;
+# line_col: colour of the Deming line and of the "full" annotation line
+plot_deming_fig <- function(m1, stats, perm, line_col) {
+  CIwith0 <- sum(perm$lower < 0 & perm$upper > 0, na.rm = TRUE)
+  anno_lines <- c(
+    sprintf("slope = 1 + %s", "\u0394"),
+    sprintf("%s: %s=%.3f [%.3f, %.3f]", stats$gene_set, "\u0394", stats$Estimate, stats$lower, stats$upper),
+    sprintf("balancedData (%d permutations):", nrow(perm)),
+    sprintf("median %s=%.3f; %s", "\u0394", median(perm$Estimate, na.rm = TRUE),
+    sprintf("CI contains 0 in %d", CIwith0)))
+  anno_cols <- ifelse(seq_along(anno_lines) == 2, line_col, "black")   # highlight the "full" line
+  dy <- 0.2 # line spacing in y-axis units
+  anno_y <- 2.6 - dy * (seq_along(anno_lines) - 1) # top-left, stacked downward
+
+  ggplot(m1, aes(logFC.males, logFC.females)) +
+    geom_vline(xintercept = 0, colour = "darkgray") +
+    geom_hline(yintercept = 0, colour = "darkgray") +
+    theme_bw() +
+    coord_cartesian(xlim = c(-2.5, 2.5), ylim = c(-1.5, 2.5)) +
+    geom_abline(slope = 1, linetype = "dashed") +
+    geom_point(alpha = 0.3, size = 0.3) +
+    geom_deming(m1, delta = TRUE, label = FALSE, colour = line_col) +
+    labs(x = "logFC upon Stress in males", y = "logFC upon Stress in females") +
+    theme(axis.title = element_text(size = 10)) +
+    annotate("text", x = -2.7, y = anno_y, label = anno_lines, colour = anno_cols,
+             hjust = 0, vjust = 1, size = 2.5)
+}
+
+fig6i <- plot_deming_fig(m1_list[["0"]],   stats_list[["0"]],   perm_list[["0"]],   line_col = "#3366FF")  # FDR < 0.05
 fig6i
-```
-
-In the plot we see the slope is slighly negative (the regression slope falls below y=x curve), in all results from the three gene sets. This indicates that females show slightly weaker stress response in our experiments.
-
-### Fig 6J
-
-This plot is to show the permutation results
-
-```{r}
-fig6j <- ggplot(t(slopes_balanced_data), aes(x = Estimate)) +
-  geom_histogram(bins = 40, fill = "darkgrey", color = "white") + 
-  theme_bw() + 
-  geom_vline(xintercept = 0, colour = "black", linetype = "dashed") +
-  geom_vline(xintercept = median(as.numeric(slopes_balanced_data["Estimate",])), colour = "red") +
-  geom_vline(xintercept = mean(as.numeric(slopes_balanced_data["Estimate",])), colour = "steelblue") +
-  annotate("text", x = median(as.numeric(slopes_balanced_data["Estimate",])), y = Inf, label = "median",
-           colour = "red", hjust = -0.1, vjust = 2, size = 3) +
-  annotate("text", x = mean(as.numeric(slopes_balanced_data["Estimate",])), y = Inf, label = "mean",
-           colour = "steelblue", hjust = -0.1, vjust = 4, size = 3) +
-  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) + 
-  theme(legend.key.size = unit(0.3, "cm"),
-        legend.text = element_text(size = 6),
-        legend.title = element_text(size = 6),
-        plot.title.position = "plot",
-        plot.title = element_text(size = 10, hjust = 0.6),
-        axis.title = element_text(size = 10)) +
-  labs(x = "Estimated slopes", y = "Count", title = "Distribution of slope estimates across\nbalancedData (n=100 permutations)")
+fig6j <- plot_deming_fig(m1_list[["0.2"]], stats_list[["0.2"]], perm_list[["0.2"]], line_col = "#d55815")  # FDR < 0.05 & |logFC| > 0.2
 fig6j
 ```
 
@@ -513,8 +530,7 @@ DEGs <- list(
   Interaction_degs_stageR_by_subsetResults = intDEGs2)
 
 reference_obj = list(se = se, 
-                   DEGs = DEGs,
-                   edgeR = Results)
+                   DEGs = DEGs)
 saveRDS(reference_obj, "./objects/reference_analysis_obj.rds")
 ```
 
@@ -532,13 +548,13 @@ fig6 <- plot_grid(
           plot_grid(fig6f, scale = 0.95, labels = "F"),
           plot_grid(fig6g, 
                     fig6h, 
-                    fig6i, 
+                    fig6i,
                     fig6j, 
-                    scale = 0.98, labels = LETTERS[7:10], nrow = 1, rel_widths = c(2.9,2.1,4,2.9)),
+                    scale = 0.98, labels = LETTERS[7:10], nrow = 1, rel_widths = c(2.9, 2.1, 3, 3)),
           nrow = 4)
 fig6
 
-pdf("./figures/fig6_reference_analysis.pdf", width = 11, height = 13)
+cairo_pdf("./figures/fig6_reference_analysis.pdf", width = 11, height = 13)
 fig6
 dev.off()
 ```

@@ -6,94 +6,6 @@ getrn <- function(se, x){
   grep(paste0("\\.", x, "$", collapse="|"), row.names(se), value=TRUE)
 }
 
-#' Calculate a "stress signature" coefficient for each sample
-#'
-#' For a given set of gene signature, quantify the degree of similarity 
-#' between each sample's expression and the average response of stressed 
-#' animals. 
-#' This is done by regressing each sample's log2FC (over the signature genes) 
-#' against the mean log2FC the Stress samples, using a robust (M-estimator) 
-#' regression through the origin. The resulting slope is the "stress coefficient": 
-#' ~1 means the sample looks like an average stressed animal, 
-#' ~0 means no stress-like response.
-#'
-#' @param SE A SummarizedExperiment with a `log2FC` assay and colData
-#'   columns `SampleName`, `Condition`, `Sex`, `group`.
-#' @param gene_list Character vector of signature genes (rownames in `SE`).
-#' @param dataset_name Label identifying the source of this calculation.
-#'   The special value `"Reference\n"` triggers per-sample output (used
-#'   for the reference/full-data analysis); any other value triggers
-#'   per-group averaging (used when this function is called inside a
-#'   permutation loop, since we only want one summary value per group
-#'   per permutation, not one per animal).
-#'
-#' @return A data.frame. If `dataset_name == "Reference\n"`: one row per
-#'   sample with columns group, Condition, Sex, coefficient, dataset.
-#'   Otherwise: one row per group x Condition x Sex combination, with
-#'   coefficient averaged across samples in that combination.
-#' 
-calculate_stress_coef <- function(SE, gene_list, dataset_name) {
-
-  #For reference, calculate coef for all samples
-
-  if(dataset_name == "Reference\n"){
-    cols <- c("SampleName", "Condition", "Sex", "group")
-    log2fc_mat <- assay(SE, "log2FC")
-    e <- log2fc_mat[gene_list, ]
-  
-    stressed_samples <- SE$SampleName[SE$Condition == "Stress"]
-    x <- rowMeans(e[, stressed_samples]) 
-    # Here we calculate the mean log2FC of stressed animals as the reference. Every sample is later scored against this reference.
-    
-    # Calculate the rlm (robust regression) coefficient for each sample
-    coefficients <- sapply(colnames(e), function(current_sample) {
-      y <- e[, current_sample]
-      
-      # Model: y ~ 0 + x (regress sample's response against the average stressed response)
-      model <- MASS::rlm(y ~ 0 + x)
-      return(coef(model)[1])
-    })
-    df <- as.data.frame(colData(SE)) %>%
-      dplyr::select(group, Condition, Sex) %>%
-      mutate(
-        coefficient = coefficients,
-        dataset = dataset_name
-      )
-    return(df)
-
-  } 
-
-  # For baseline average the coef on a per group basis since permutations are computed later on
-
-  else{
-    cols <- c("SampleName", "Condition", "Sex", "group")
-    log2fc_mat <- assay(SE, "log2FC")
-    e <- log2fc_mat[gene_list, ]
-  
-    stressed_samples <- SE$SampleName[SE$Condition == "Stress"]
-    x <- rowMeans(e[, stressed_samples])
-    
-    # Calculate the rlm coefficient for each sample
-    coefficients <- sapply(colnames(e), function(current_sample) {
-      y <- e[, current_sample]
-      
-      # Model: y ~ 0 + x (regress sample's response against the average stressed response)
-      model <- MASS::rlm(y ~ 0 + x)
-      return(coef(model)[1])
-    })
-  
-    summary_df <- as.data.frame(colData(SE)) %>%
-      dplyr::select(group, Condition, Sex) %>%
-      mutate(
-        coefficient = coefficients,
-        dataset = dataset_name
-      ) %>%
-      group_by(dataset, group, Condition, Sex) %>%
-      summarize(coefficient = mean(coefficient, na.rm = TRUE), .groups = "drop")
-    return(summary_df)
-  }
-}
-
 #' Plot sex-comparison views of a geneset's stress response
 #'
 #' Based on a given geneset (for example a set of stress DEGs), produces two
@@ -103,7 +15,7 @@ calculate_stress_coef <- function(SE, gene_list, dataset_name) {
 #'      concordantly or divergently between the two sexes.
 #'   2. A boxplot of each sample's "coefficient score": a score of how strongly 
 #'      that sample's log2FC profile matches the average stressed-animal 
-#'      profile, computed the same way as in `calculate_stress_coef()`), 
+#'      profile), 
 #'      split by group and Condition, with a Male vs Female t-test within each Condition.
 #'
 #' Note: gene names in `gene_list` and in `rownames(SE)` are expected to
@@ -234,7 +146,8 @@ volcano <- function(df, logFC, signif, labels=FALSE, sig.th=0.05, lfc.th=0.1){
     theme_bw()
 
   if(!isFALSE(labels)){
-    p <- p + geom_text_repel(aes(label = label), size = 2, max.overlaps = Inf, 
+    lab.col <- c(Upregulated = "red", Downregulated = "blue", n.s. = "grey60")[df$type]
+    p <- p + geom_text_repel(aes(label = label), colour = lab.col, size = 2, max.overlaps = Inf, 
                              box.padding = 0.2, point.padding = 0.1, show.legend = FALSE)
   }
 
@@ -375,4 +288,86 @@ get_ht_legend <- function(ht, gap = unit(4, "mm")) {
                          list(direction = "vertical", gap = gap)))
  }
 
- 
+ # Per-gene standard error of logFC: for a 1-df QL F-test, F = (logFC / SE)^2
+add_se <- function(m, x, y) {
+  m$se.males   <- abs(m$logFC.males)   / sqrt(m$F.males)
+  m$se.females <- abs(m$logFC.females) / sqrt(m$F.females)
+  m[is.finite(m$se.males) & is.finite(m$se.females) & m$se.males > 0 & m$se.females > 0, ]
+}
+
+# Deming regression through the origin: female = b * male.
+# Unlike OLS, it accounts for measurement error on BOTH axes (per-gene SE), so b is not attenuated by noise in the male logFCs. 
+# Estimate = b - 1 is the slope of (female - male) ~ male.
+# drawn as ggplot layers.
+# x, y: column names of the two logFCs
+# sx, sy: column names of their standard errors
+# delta: TRUE labels the fit as slope = 1 + Δ (when y = x is the null, e.g. female vs male)
+# Returns one row: Estimate (= Delta), slope, n, and lower/upper (95% jackknife CI of Delta).
+fit_deming <- function(df, x = "logFC.males", y = "logFC.females",
+                       sx = "SE.males", sy = "SE.females", ci = TRUE) {
+  d <- data.frame(x = df[[x]], y = df[[y]], sx = df[[sx]], sy = df[[sy]])
+  d <- d[is.finite(d$sx) & is.finite(d$sy) & d$sx > 0 & d$sy > 0, ]  # drop genes with unusable SE
+  fit <- deming::deming(y ~ 0 + x, data = d, xstd = sx, ystd = sy, jackknife = ci)
+  b <- unname(fit$coefficients[2])
+  out <- data.frame(Estimate = b - 1, slope = b, n = nrow(d), lower = NA, upper = NA)
+  if (ci) {
+    out$lower <- unname(fit$ci[2, 1]) - 1
+    out$upper <- unname(fit$ci[2, 2]) - 1
+  }
+  out
+}
+
+# ggplot layers: Deming line (+ optional label). Uses fit_deming().
+geom_deming <- function(df, x = "logFC.males", y = "logFC.females",
+                        sx = "SE.males", sy = "SE.females",
+                        delta = TRUE, label = TRUE, label_pos = c(Inf, -Inf),
+                        colour = "#3366FF", size = 3) {
+  s  <- fit_deming(df, x, y, sx, sy, ci = TRUE)
+  ci <- c(s$lower, s$upper) + 1                       # CI of the slope
+  xs <- seq(min(df[[x]], na.rm = TRUE), max(df[[x]], na.rm = TRUE), length.out = 100)
+  band <- data.frame(x = xs, lo = pmin(ci[1] * xs, ci[2] * xs), hi = pmax(ci[1] * xs, ci[2] * xs))
+
+  lab <- if (delta) {
+    sprintf("slope = 1 + \u0394\n\u0394 = %.2f [%.2f, %.2f]", s$Estimate, s$lower, s$upper)
+  } else {
+    sprintf("Deming slope = %.2f [%.2f, %.2f]", s$slope, ci[1], ci[2])
+  }
+
+  layers <- list(
+    geom_ribbon(data = band, aes(x = x, ymin = lo, ymax = hi),
+                inherit.aes = FALSE, fill = colour, alpha = 0.2),
+    geom_abline(slope = s$slope, intercept = 0, colour = colour, linewidth = 0.8)
+  )
+  if (label) layers <- c(layers, list(
+    annotate("text", x = label_pos[1], y = label_pos[2], label = lab, size = size,
+             hjust = ifelse(label_pos[1] > 0, 1.05, -0.05),
+             vjust = ifelse(label_pos[2] > 0, 1.3, -0.3))))
+  layers
+}
+
+
+# Three regressions through the origin: female = b * male; Delta = b - 1.
+# lower/upper are 95% CIs for Delta (OLS: t-based; IWLS: Wald; Deming: jackknife).
+three_fits <- function(df, x = "logFC.males", y = "logFC.females",
+                       sx = "SE.males", sy = "SE.females", ci = TRUE) {
+  miss <- setdiff(c(x, y, sx, sy), colnames(df))
+  if (length(miss)) stop("Missing column(s): ", paste(miss, collapse = ", "))
+
+  # Copy the needed columns under fixed names so the formulas find them in `data`
+  d <- data.frame(x = df[[x]], y = df[[y]], sx = df[[sx]], sy = df[[sy]])
+
+  f_ols  <- lm(y ~ 0 + x, data = d)
+  f_iwls <- MASS::rlm(y ~ 0 + x, data = d, maxit = 100)
+  f_dem  <- deming::deming(y ~ 0 + x, data = d, xstd = sx, ystd = sy, jackknife = ci)
+
+  out <- data.frame(method = c("OLS", "IWLS", "Deming"),
+                    slope  = unname(c(coef(f_ols)[1], coef(f_iwls)[1], f_dem$coefficients[2])),
+                    n = nrow(d))
+  out$Delta <- out$slope - 1
+
+  if (ci) {
+    out$lower <- unname(c(confint(f_ols)[1, 1], confint.default(f_iwls)[1, 1], f_dem$ci[2, 1])) - 1
+    out$upper <- unname(c(confint(f_ols)[1, 2], confint.default(f_iwls)[1, 2], f_dem$ci[2, 2])) - 1
+  }
+  out
+}

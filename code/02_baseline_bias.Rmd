@@ -60,7 +60,7 @@ Quick reminder: this dataset contrains 16 samples with balanced number of female
 se <- readRDS("./datasets/small_vHC.rds")
 ```
 
-## Female as baseline 
+## Female as baseline (fig 2B)
 
 Firstly, we set Female as reference level of the Sex.
 
@@ -84,7 +84,7 @@ set.seed(16)
 tmp <- SEtools::svacor(se_F, ~  Sex * Condition, numSVmethod = "be", method = "vst") # suggested 2 SVs
 tmp <- SEtools::svacor(se_F, ~  Sex * Condition, numSVmethod = "leek", method = "vst")
 
-se_F <- SEtools::svacor(se_F, ~ Sex * Condition, n.s = 2)
+se_F <- SEtools::svacor(se_F, ~ Sex * Condition, n.sv = 2)
 # pp <- plotMDS(assay(se_F,"corrected"), plot=FALSE)
 # mds <- cbind(as.data.frame(colData(se_F)), x=pp$x, y=pp$y)
 # ggplot(mds, aes(x,y,shape=Sex,colour=Condition)) + 
@@ -93,7 +93,7 @@ se_F <- SEtools::svacor(se_F, ~ Sex * Condition, n.s = 2)
 ```
 
 ```{r}
-# Compute log2FC changes relative to Ctrls. This assay will later be used for visualization
+# Compute log2FC changes relative to Ctrls. This assay will later be used for heatmap visualization
 se_F <- log2FC(se_F, "corrected", controls = grep("Ctrl", se_F$group), isLog = TRUE)
 
 # create an edgeR object, storing count data and associated sample information
@@ -105,7 +105,7 @@ dge <- calcNormFactors(dge)  # calculate TMM normalization factors to correct fo
 dge <- estimateDisp(dge, mm) # estimate dispersion
 
 # Fit quasi-likelihood negative-binomial models
-fit <- glmQLFit(dge, mm, prior.count = 0.5)
+fit <- glmQLFit(dge, mm)
 assay(se_F, "logcpm") <- log1p(cpm(dge)) # calculate logcpm for later visualization
 
 Results_stress_F <- as.data.frame(topTags(glmQLFTest(fit,coef = "ConditionStress"),Inf))
@@ -120,6 +120,8 @@ Results_interaction_F <- as.data.frame(topTags(glmQLFTest(fit, coef = "SexMale:C
 Results_both_F <- as.data.frame(topTags(glmQLFTest(fit,coef = c("ConditionStress", "SexMale:ConditionStress")),Inf))
 # Results_both_F selects both ConditionStress and SexMale:ConditionStress
 # Answering the question: does Stress matter at all, either as a "main" effect or through its interaction with Sex
+
+rowData(se_F)$DEA.stress_F <- Results_stress_F
 ```
 
 ```{r}
@@ -133,10 +135,10 @@ rownames(se_renamed_F) <- sub(".*\\.", "", rownames(se_renamed_F))
 stress_degs_renamed_F <- sub(".*\\.", "", stress_degs_F)
 ```
 
-### Fig 3A
+### Fig 2B
 
 ```{r}
-fig3a <- sechm(
+fig2b <- sechm(
   se = se_renamed_F, 
   feature = stress_degs_renamed_F, 
   gaps_at = c("Condition"), 
@@ -145,19 +147,20 @@ fig3a <- sechm(
   anno_labels = TRUE, 
   anno_label_gp = list(size = 10, col = "white"),
   column_title = NULL,  
+  show_rownames = FALSE,
   use_raster = TRUE,
   show_heatmap_legend = FALSE,
   show_annotation_legend = FALSE
 )
-fig3a
+fig2b
 ```
 
 ```{r}
 # Optional: check stress DEGs signature in boxplot
-sexLogFC_stressSignature_plts(se_F, stress_degs_F, "Stress", "Stress")
+# sexLogFC_stressSignature_plts(se_F, stress_degs_F, "Stress", "Stress")
 ```
 
-## Male as baseline 
+## Male as baseline (fig 2C)
 
 In this section, we reset Male as reference level of Sex, and apply the same DEA as above.
 
@@ -188,7 +191,7 @@ se_M <- SEtools::svacor(se_M, ~ Sex * Condition, n.sv = 2, method = "vst")
 ```
 
 ```{r}
-se_M <- log2FC(se_M, "corrected", controls = grep("Ctrl", se_M$group), isLog = TRUE)  # calculate the logFC (Stress vs. control)
+se_M <- log2FC(se_M, "corrected", controls = grep("Ctrl", se_M$group), isLog = TRUE)  # calculate the logFC (Stress vs. control) for heatmap visualization
 dge <- DGEList(assay(se_M))
 formula <- as.formula(paste(c("~ Sex * Condition", grep("^SV[0-9]+$",colnames(colData(se_M)),value=TRUE)), collapse="+"))
 mm <- model.matrix(formula, data = as.data.frame(colData(se_M)))
@@ -202,6 +205,8 @@ Results_stress_M <- as.data.frame(topTags(glmQLFTest(fit, coef = "ConditionStres
 
 Results_interaction_M <- as.data.frame(topTags(glmQLFTest(fit, coef = "SexFemale:ConditionStress"),Inf))
 Results_both_M <- as.data.frame(topTags(glmQLFTest(fit, coef = c("ConditionStress", "SexFemale:ConditionStress")),Inf))
+
+rowData(se_M)$DEA.stress_M <- Results_stress_M
 ```
 
 ```{r}
@@ -217,42 +222,43 @@ se_renamed_M$Sex <- factor(se_renamed_M$Sex, levels = c("Female", "Male"))
 se_renamed_M <- se_renamed_M[, order(se_renamed_M$Condition, se_renamed_M$Sex)]
 ```
 
-### Fig 3B
+### Fig 2C
 
 ```{r}
-fig3b <-  sechm(
+fig2c <-  sechm(
   se = se_renamed_M, 
   feature = stress_degs_renamed_M, 
   gaps_at = c("Condition"), 
   assayName = "scaledLFC", 
   top_annotation = c("Condition", "Sex"),
   anno_labels = TRUE, 
+  show_rownames = FALSE,
   anno_label_gp = list(size = 10, col = "white"),
   column_title = NULL, 
   use_raster=TRUE
 )
-fig3b
+fig2c
 ```
 
 ```{r}
 # Optional: check stress DEGs signature in boxplot
-sexLogFC_stressSignature_plts(se_M, stress_degs_M, "Stress", "Stress")
+# sexLogFC_stressSignature_plts(se_M, stress_degs_M, "Stress", "Stress")
 ```
 
-# Different model formulation slop plot (fig 3C)
+# Different model formulation slop plot (fig 2D)
 
 This plot compare the three approaches: Female-baseline model, Male-baseline model, Reference analysis. 
 
 ```{r}
-ref <- readRDS("./objects/reference_analysis_obj.rds")  # results from reference analysis. See reference_analysis.Rmd and section 2.6
-SE_ref <- ref$se
-DEGs_ref <- names(ref$DEGs$MF_stress_degs_filtered)
+# extract per-sex logFC
+merge_M_F <- merge(Results_stress_M, Results_stress_F, by = "row.names", suffix = c(".males", ".females"))
 
-df_ref <- get_logFC_df(SE_ref, DEGs_ref, "Reference")
-df_M <- get_logFC_df(se_M, stress_degs_M, "Male baseline")
-df_F <- get_logFC_df(se_F, stress_degs_F, "Female baseline")
-
-combined_df <- rbind(df_ref, df_M, df_F)
+df_M <- merge_M_F[merge_M_F$Row.names %in% stress_degs_M, ]
+df_M$dataset <- "Male baseline"
+df_F <- merge_M_F[merge_M_F$Row.names %in% stress_degs_F, ]
+df_F$dataset <- "Female baseline"
+combined_df <- rbind(df_M, df_F)
+combined_df$gene <- sub(".*\\.", "", combined_df$Row.names)
 
 common_genes <- intersect(stress_degs_M, stress_degs_F)
 common_genes <- sub(".*\\.", "", common_genes)
@@ -260,39 +266,39 @@ combined_df$color_group <- ifelse(combined_df$gene %in% common_genes,
                                  "Male \u2229 Female", 
                                   as.character(combined_df$dataset))
 
-fig3c <- ggplot(combined_df, aes(x = males, y = females)) +
-  geom_point(data = subset(combined_df, dataset != "Reference"), 
-             aes(color = color_group), size = 0.7, alpha = 1) +
+fig2d <- ggplot(combined_df, aes(x = logFC.males, y = logFC.females)) +
+  geom_point(aes(color = color_group), size = 0.7, alpha = 1) +
+  xlim(c(-5, 5)) + # set a threshold to reduce the noise on x axis, since the rlm regression doesn't take it into account (see discussion later in 03_regression_model.Rmd)
+  ylim(c(-5, 5)) + 
   geom_abline(slope = 1, intercept = 0, color = "black", linetype = "dashed") +
   geom_vline(xintercept = 0, color = "gray40") +
   geom_hline(yintercept = 0, color = "gray40") +
-  xlab("log2FC (Males)") +
-  ylab("log2FC (Females)") +
-  ggtitle("Stress DEGs of Different Model Formulations") +
+  geom_smooth(formula = y ~ 0 + x, method = MASS::rlm, 
+              aes(group = dataset, color = dataset), se = F, fullrange = TRUE) + 
+  labs(x = "log2FC (Males)", y = "log2FC (Females)", title = "Stress DEGs of Different Model Formulations") + 
   theme(
     panel.grid = element_blank(),
     panel.background = element_blank(),
     panel.border = element_blank(),
     axis.line = element_line(),
-    legend.title = element_blank()
+    axis.title = element_text(size = 10),
+    legend.title = element_blank(),
+    plot.title = element_text(size = 12, hjust = 0.5, face = "bold")
   ) +
-  geom_smooth(method = MASS::rlm, 
-              method.args = list(formula = y ~ 0 + x),
-              aes(group = dataset, color = dataset), se = F, fullrange = TRUE) + 
-  scale_color_manual(values = c("Reference" = "#DC3220", 
-                                "Male baseline" = "#E1BE6A", 
+  scale_color_manual(values = c("Male baseline" = "#E1BE6A", 
                                 "Female baseline" = "#40B0A6",
                                 "Male \u2229 Female" = "gray30"))
 
-fig3c
+fig2d
 ```
 
-# Permutation (fig 3D)
+# Permutation (fig 2E)
 
 We repeatedly subsample the original data to evaluate whether the baseline-dependent bias observed above is stable. For each permutation, we randomly subsample, then fit a female-baseline model and a male-baseline model, respectively, then compare the resulting genes as above.
 
 ```{r}
-se <- readRDS("./datasets/whole_vHC_dataset.rds")
+full <- readRDS("./objects/reference_analysis_obj.rds")
+se <- full$se
 table(se[,se$Experiment %in% c("Privitera.E2", "vonZiegler.E3")]$group)
 ```
 
@@ -301,17 +307,6 @@ set.seed(1234)
 
 exp_configs <- list("Privitera.E2" = 13, "vonZiegler.E3" = 2)
 n_samples_per_group <- 3
-
-# Reading analyzed dataset
-ref <- readRDS("./objects/reference_analysis_obj.rds")
-SE_ref <- ref$se
-DEGs_ref <- names(ref$DEGs$MF_stress_degs_filtered)
-
-rownames(SE_ref) <- clean_name(rownames(SE_ref))
-DEGs_ref <- clean_name(DEGs_ref)
-
-# Calculate Reference Stress Coef
-df_ref <- calculate_stress_coef(SE_ref, DEGs_ref, "Reference\n")
 
 # Initialize a list to store results of each permutations
 permutations <- list()
@@ -339,9 +334,6 @@ for (exp_id in names(exp_configs)) {
       se_perm <- SEtools::svacor(se_perm, ~ Sex * Condition, n.sv = 1, method = "vst")
     ))))
 
-    # Calculate log2FC on corrected counts
-    se_perm <- log2FC(se_perm, "corrected", controls = se_perm$Condition == "Ctrl")
-    
     # edgeR
     dge <- DGEList(assay(se_perm, "counts"))
     dge <- calcNormFactors(dge)
@@ -368,119 +360,100 @@ for (exp_id in names(exp_configs)) {
     rownames(se_perm) <- clean_name(rownames(se_perm))
     
     # --- Coefficient calculation ---
-    df_male <- calculate_stress_coef(se_perm, clean_name(m_degs), "Male\nBaseline") 
-    df_female <- calculate_stress_coef(se_perm, clean_name(f_degs), "Female\nBaseline")
-    
-# Add metadata to identify the source of these rows
-    df_male$Permutation <- i
-    df_male$Experiment <- exp_id
-    df_female$Permutation <- i
-    df_female$Experiment <- exp_id
-    
+    merge_mf <- merge(res_m, res_f, by = "row.names", suffix = c(".males", ".females"))
+    merge_mf <- merge_mf[abs(merge_mf$logFC.males) < 5 & abs(merge_mf$logFC.females) < 5, ]
+    df_m <- merge_mf[merge_mf$Row.names %in% m_degs, ]
+    reg_m <- MASS::rlm(logFC.females ~ 0 + logFC.males, data = df_m, maxit = 100)
+    df_f <- merge_mf[merge_mf$Row.names %in% f_degs, ]
+    reg_f <- MASS::rlm(logFC.females ~ 0 + logFC.males, data = df_f, maxit = 100)
+
+    # summary regression result and add metadata to identify the source of these rows
+    out <- data.frame(slope = unname(c(coef(reg_m)[1], coef(reg_f)[1])),
+                      dataset = c("Male baseline", "Female baseline"),
+                      Permutation = c(i, i),
+                      Experiment = c(exp_id, exp_id),
+                      DEG_num = c(length(m_degs), length(f_degs)))
+
     # Append to the list
-    permutations[[length(permutations) + 1]] <- df_male
-    permutations[[length(permutations) + 1]] <- df_female
+    permutations[[length(permutations) + 1]] <- out
   }
 }
 
 # Combine all permutation results into one data frame
 df_all_perms <- do.call(rbind, permutations)
-
-# Ensure the Reference data frame has the same columns for binding
-df_ref$Permutation <- 0
-df_ref$Experiment <- "Reference"
-
-# Stack Reference at the top followed by all permutations
-final_df <- rbind(df_ref, df_all_perms)
-
+df_all_perms$Delta <- df_all_perms$slope - 1
 # Optional: View the structure
-print(head(final_df))    
+print(head(df_all_perms)) 
 
 ```
 
-## Fig 3D
+### Fig 2E
 
 ```{r}
 # 1. Define global limits
 # Calculate the min and max across the entire dataset so both plots share the exact same scale
-global_limits <- range(final_df$coefficient, na.rm = TRUE)
-label_height = 1.5
-
-# 2. Set shared theme
-common_theme <- list(
-  geom_boxplot(position = position_dodge(0.8), width = 0.7, outlier.shape = NA, alpha = 0.4),
-  geom_point(position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.8), 
-             size = 1.5, shape = 21, color = "black", stroke = 0.5),
-  geom_hline(yintercept = 1, linetype = "dashed", color = "red", alpha = 0.6),
-  stat_compare_means(aes(group = Sex), method = "t.test", label = "p.signif", label.y = label_height),
-  scale_fill_manual(values = c("Male" = "#E1BE6A", "Female" = "#40B0A6")),
-  theme_bw(),
-  theme(panel.grid = element_blank())
-)
-
-# 3. Plot Reference analysis (Individual Sample Coefs)
-p_ref <- subset(final_df, dataset == "Reference\n") %>% 
-  ggplot(aes(x = Condition, y = coefficient, fill = Sex)) +
-  facet_wrap(~ dataset) + 
-  common_theme +
-  # Force the Y-axis to the global range
-  coord_cartesian(ylim = global_limits) + 
-  labs(
-    y = "Stress LogFC Curve Slope (Per Sample)", 
-    x = NULL
-  )
+global_limits <- range(df_all_perms$Delta, na.rm = TRUE)
 
 # 4. Plot Permutation results (Means)
-p_perm <- subset(final_df, dataset != "Reference\n") %>% 
-  ggplot(aes(x = Condition, y = coefficient, fill = Sex)) +
-  facet_wrap(~ dataset) +
-  common_theme +
+fig2e <- ggplot(aes(x = dataset, y = Delta, fill = dataset), data = df_all_perms) +
+    geom_boxplot(position = position_dodge(0.8), width = 0.7, outlier.shape = NA, alpha = 0.4) + 
+    geom_point(position = position_jitterdodge(jitter.width = 0.15, dodge.width = 0.8), size = 1.5, shape = 21, color = "black", stroke = 0.5) + 
+    geom_hline(yintercept = 0, linetype = "dashed", color = "red", alpha = 0.6) + 
+    stat_compare_means(comparisons = list(c("Male baseline", "Female baseline")),
+                     method = "t.test", paired = TRUE, label = "p.signif", # "Male baseline" and "Female baseline" are paired. We specify "pair=TRUE" here to when testing the significance
+                     label.y = 0.55, tip.length = 0, vjust = 0.5) + 
+    scale_fill_manual(values = c("Male baseline" = "#E1BE6A", "Female baseline" = "#40B0A6")) + 
+    theme_bw()+ 
   # Force the Y-axis to the same global range
-  coord_cartesian(ylim = global_limits) + 
+  coord_cartesian(ylim = global_limits + 0.03) + 
   labs(
-    y = "Group Average Stress LogFC Curve Slope\n(Per Permutation)", 
-    x = NULL
-  ) +
+    y = "LogFC Curve \u0394(Per Permutation)", 
+    x = NULL, 
+    title = "Stability of The Baseline Bias Across 15 Permutations") +
   theme(
+    axis.title = element_text(size = 10),
     axis.title.y = element_text(margin = margin(l = 10)), # Add space for the label
-     axis.text.y = element_blank(), axis.ticks.y = element_blank()
+    axis.text.x = element_text(size = 10),
+    legend.position = "none",
+    plot.title = element_text(size = 12, hjust = 0.5, face = "bold")
   )
-
-fig3d <- p_ref + p_perm + 
-  plot_layout(guides = "collect", widths = c(1, 2)) + 
-  plot_annotation(
-    title = "Stability of the Baseline Bias across 15 Sample Permutations",
-    subtitle = "Stress LogFC Curve Slope of the Reference versus Baseline Models"
-  )
-
-fig3d
+fig2e
 ```
 
-# Fig 3 Summary
+# Fig 2 Summary
 
 Final assembly of the plot.
 
-```{r, warning=FALSE, fig.width = 11, fig.height = 12.5, out.width = "100%"}
+```{r, warning=FALSE, fig.width = 11, fig.height = 13, out.width = "100%"}
+# add illustration: how dummy variables are used to model the experimental groups in a coefficient-based approach.
+fig2a <- ggdraw() + draw_image(
+  image_trim(image_read_svg("./figures/model.svg", width = 1500))
+)
+
 # add illustration: regression to the mean
-fig3e <- ggdraw() + draw_image(
-  image_trim(image_read_svg("./figures/regression_to_the_mean.svg"))
+fig2f <- ggdraw() + draw_image(
+  image_trim(image_read_svg("./figures/regression_to_the_mean.svg", width = 1500))
 )
-fig3 <- plot_grid(
+
+shared_legends <- get_legend(fig2d + theme(legend.position="bottom"))
+fig2 <- plot_grid(
+  fig2a, 
   plot_grid(
-  as.ggplot(function() draw(fig3a, merge_legends = TRUE)) + ggtitle("Female Baseline Stress DEGs") + theme(plot.title = element_text(hjust = 0.35, face = "bold")),
-  as.ggplot(function() draw(fig3b, merge_legends = TRUE)) + ggtitle("Male Baseline Stress DEGs") + theme(plot.title = element_text(hjust = 0.35, face = "bold")), 
-  fig3c + theme(legend.position="bottom"), 
-  fig3d, 
-  ncol = 2, labels = "AUTO", rel_widths = c(1,1), rel_heights = c(3.5,2), scale = 0.95),
-  fig3e,
-  nrow = 2, labels = c("", "E"), rel_heights = c(3.5,1)
+  as.ggplot(function() draw(fig2b, merge_legends = TRUE)) + ggtitle("Female Baseline Stress DEGs") + theme(plot.title = element_text(hjust = 0.35, face = "bold")),
+  as.ggplot(function() draw(fig2c, merge_legends = TRUE)) + ggtitle("Male Baseline Stress DEGs") + theme(plot.title = element_text(hjust = 0.35, face = "bold")), 
+  fig2d + theme(legend.position="none"), 
+  fig2e, 
+  ncol = 2, labels = c("B", "C", "D", "E"), rel_widths = c(1, 1), rel_heights = c(1, 1), scale = 0.95),
+  shared_legends,
+  fig2f,
+  nrow = 4, labels = c("A", "", "", "F"), rel_heights = c(2, 3.5, 0.05, 1.5)
 )
 
-fig3
+fig2
 
-# save fig3 pdf
-cairo_pdf("./figures/fig3_baseline.pdf", width = 11, height = 12.5) #cairo_pdf to render the Intersect unicode symbol from logFC plot
-fig3
+# save fig2 pdf
+cairo_pdf("./figures/fig2_baseline.pdf", width = 11, height = 13) #cairo_pdf to render the Intersect unicode symbol from logFC plot
+fig2
 dev.off()
 ```
 

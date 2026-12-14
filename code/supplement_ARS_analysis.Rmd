@@ -74,7 +74,7 @@ tmp <- SEtools::svacor(se_ARS, ~ 0 + group, numSVmethod = "be", method = "vst")
 tmp <- SEtools::svacor(se_ARS, ~ 0 + group, numSVmethod = "leek", method = "vst")
 # we use 2 SVs as suggested
 se_ARS <- SEtools::svacor(se_ARS, ~ 0 + group, n.sv = 2, method = "vst")
-se_ARS <- log2FC(se_ARS, "corrected", controls = grep("Ctrl", se_ARS$group))
+se_ARS <- log2FC(se_ARS, "corrected", controls = grep("Ctrl", se_ARS$group), isLog = TRUE)
 saveRDS(se_ARS, "./objects/ARS_dataset_with_correction.rds")
 ```
 
@@ -87,7 +87,7 @@ dge <- calcNormFactors(DGEList(assay(se_ARS)))
 formula <- as.formula(paste(c("~ 0 + group", grep("^SV[0-9]+$",colnames(colData(se_ARS)),value=TRUE)), collapse="+"))
 mm <- model.matrix(formula , data = as.data.frame(colData(se_ARS))) 
 dge <- estimateDisp(dge, mm)
-fit <- glmQLFit(dge, mm, pseudocount = 0.5)
+fit <- glmQLFit(dge, mm)
 
 #Define the constrasts to test for:
 contrast <- makeContrasts(
@@ -124,11 +124,13 @@ intDEGs
 
 # Stress-responsive DEGs
 
-## Heatmaps
+## Supplementary Note Figure 3.1 A
+
+### Volcano plot
 
 We first plot the stress-responsive DEGs for both FSS and ARS dataset, to see how similar they are
 
-```{r, warning}
+```{r, warning = FALSE}
 FSS_obj <- readRDS("./objects/reference_analysis_obj.rds")
 
 se_FSS <- FSS_obj$se
@@ -139,14 +141,14 @@ stress_DEGs_union <- union(stress_DEGs_ARS, stress_DEGs_FSS)
 stress_DEGs_union <- intersect(intersect(stress_DEGs_union, rownames(se_FSS)), rownames(se_ARS)[which(rowData(se_ARS)$proteinCoding)])
 
 # First calculate two simple heatmaps for the input of commonScale (to unify the scales of two heatmaps)
-supp_ARSa_left <- sechm(
+supp_ARSa_left_1 <- sechm(
   se = se_FSS,
   feature = stress_DEGs_union,
   gaps_at = "Condition",
   assayName = "corrected",
   do.scale = TRUE)
 
-supp_ARSa_right <- sechm(
+supp_ARSa_left_2 <- sechm(
   se = se_ARS,
   feature = stress_DEGs_union, 
   gaps_at = "Condition",
@@ -154,8 +156,8 @@ supp_ARSa_right <- sechm(
   do.scale = TRUE)
 
 # rescale to the same scale, and set up the rest of the parameters
-cs <- commonScale(supp_ARSa_left, supp_ARSa_right)
-supp_ARSa_left <- sechm(
+cs <- commonScale(supp_ARSa_left_1, supp_ARSa_left_2)
+supp_ARSa_left_1 <- sechm(
   se = se_FSS,
   feature = stress_DEGs_union,
   gaps_at = "Condition",
@@ -176,7 +178,7 @@ supp_ARSa_left <- sechm(
   row_title_gp = gpar(fontsize = 10),
   row_names_gp = gpar(fontsize = 8))
 
-supp_ARSa_right <- sechm(
+supp_ARSa_left_2 <- sechm(
   se = se_ARS,
   feature = stress_DEGs_union, 
   gaps_at = "Condition",
@@ -199,12 +201,10 @@ supp_ARSa_right <- sechm(
 )
 
 ## combined + labels 
-supp_ARSa <- as.ggplot(function() {draw(supp_ARSa_left + supp_ARSa_right, ht_gap = unit(6, "mm"), merge_legends = TRUE)})
-supp_ARSa
+supp_ARSa_left <- as.ggplot(function() {draw(supp_ARSa_left_1 + supp_ARSa_left_2, ht_gap = unit(6, "mm"), merge_legends = TRUE)})
+supp_ARSa_left
 
 ```
-
-## Scatter plot
 
 ```{r}
 Results_stress_FSS <- rowData(se_FSS)$DEA.Stress_vs_CTRL
@@ -212,10 +212,10 @@ merge_stress <- merge(Results_stress_FSS, Results_stress, by = "row.names", suff
 merge_stress$proteinCoding <- rowData(se_ARS)[merge_stress$Row.names, "proteinCoding"]
 merge_stress <- merge_stress[which(merge_stress$Row.names %in% stress_DEGs_union & merge_stress$proteinCoding),]
 
-supp_ARSb <- ggplot(merge_stress, aes(logFC.FSS, logFC.ARS)) + 
+supp_ARSa_right <- ggplot(merge_stress, aes(logFC.FSS, logFC.ARS)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
-  geom_abline(slope = 1) +
+  geom_abline(slope = 1, linetype = "dashed") +
   geom_segment(aes(y = low.ARS, yend = high.ARS), color="grey") + 
   geom_segment(aes(x = low.FSS, xend = high.FSS), color="grey") + 
   theme_bw() + 
@@ -226,12 +226,12 @@ supp_ARSb <- ggplot(merge_stress, aes(logFC.FSS, logFC.ARS)) +
   ggrepel::geom_text_repel(data = merge_stress[which(abs(merge_stress$logFC.FSS) > 1 | abs(merge_stress$logFC.ARS)> 1),],
     aes(label=gsub(".+\\.","",Row.names)), max.overlaps = 30, min.segment.length = 0, size = 3) +
   labs(x="Stress logFC in FSS data", y="Stress logFC in ARS data", title = "")
-supp_ARSb
+supp_ARSa_right
 ```
 
 # Plot FSS and ARS interaction DEGs on both datasets
 
-## Heatmaps
+## Supplementary Note Figure 3.1 B
 
 ```{r, warning = FALSE}
 intDEGs_FSS <- read.table("./objects/interaction_genes_swim_full_dataset.txt")
@@ -245,7 +245,7 @@ cands <- list(
 )
 names(cands) <- c("FSS\nintDEGs", "ARS\nintDEGs")
 
-supp_ARSc_left <- sechm(
+supp_ARSb_left_1 <- sechm(
   se = se_FSS,
   feature = cands,
   gaps_at = "Condition",
@@ -269,7 +269,7 @@ supp_ARSc_left <- sechm(
   row_labels = gsub(".+\\.", "", unlist(cands, use.names = FALSE))
 )
 
-supp_ARSc_right <- sechm(
+supp_ARSb_left_2 <- sechm(
   se = se_ARS,
   feature = cands, 
   gaps_at = "Condition",
@@ -294,11 +294,9 @@ supp_ARSc_right <- sechm(
 )
 
 ## combined + labels 
-supp_ARSc <- as.ggplot(function() {draw(supp_ARSc_left + supp_ARSc_right, ht_gap = unit(6, "mm"), merge_legends = TRUE)})
-supp_ARSc
+supp_ARSb_left <- as.ggplot(function() {draw(supp_ARSb_left_1 + supp_ARSb_left_2, ht_gap = unit(6, "mm"), merge_legends = TRUE)})
+supp_ARSb_left
 ```
-
-## Scatter plot
 
 ```{r}
 Results_interaction_FSS <- read.table("./objects/DEA_interaction_result_swim_full_dataset.txt")
@@ -306,10 +304,10 @@ merge_int <- merge(Results_interaction_FSS, Results_interaction, by = "row.names
 merge_int$proteinCoding <- rowData(se_ARS)[merge_int$Row.names, "proteinCoding"]
 merge_int <- merge_int[which(merge_int$Row.names %in% unlist(cands, use.names = FALSE) & merge_int$proteinCoding),]
 
-supp_ARSd <- ggplot(merge_int, aes(logFC.FSS, logFC.ARS)) + 
+supp_ARSb_right <- ggplot(merge_int, aes(logFC.FSS, logFC.ARS)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
-  geom_abline(slope=1) +
+  geom_abline(slope = 1, linetype = "dashed") +
   geom_segment(aes(y = low.ARS, yend = high.ARS), color="grey") + 
   geom_segment(aes(x = low.FSS, xend = high.FSS), color="grey") + 
   theme_bw() + 
@@ -320,7 +318,7 @@ supp_ARSd <- ggplot(merge_int, aes(logFC.FSS, logFC.ARS)) +
   ggrepel::geom_text_repel(data=merge_int[which(abs(merge_int$logFC.FSS)>0.1 | abs(merge_int$logFC.ARS)>0.1),],
     aes(label=gsub(".+\\.","",Row.names)), max.overlaps = 30, min.segment.length = 0, size=3) +
   labs(x="Interaction logFC in FSS data", y="Interaction logFC in ARS data", title = "")
-supp_ARSd
+supp_ARSb_right
 ```
 
 # Figure summary
@@ -332,14 +330,14 @@ spacer <- ggplot() + theme_void()
 supp_ARS <- plot_grid(
               plot_grid(title1, labels = c("A")),
               plot_grid(
-                supp_ARSa,
-                supp_ARSb,
+                supp_ARSa_left,
+                supp_ARSa_right,
                 nrow = 1, rel_widths = c(2, 1)
                 ),
               plot_grid(title2, labels = c("B")),
               plot_grid(
-                supp_ARSc,
-                supp_ARSd,
+                supp_ARSb_left,
+                supp_ARSb_right,
                 nrow = 1, rel_widths = c(2, 1)
                 ),
               spacer,

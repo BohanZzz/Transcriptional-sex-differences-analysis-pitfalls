@@ -36,6 +36,8 @@ suppressPackageStartupMessages({
   library(cowplot)
   library(ggrepel)
   library(ggplotify)
+  library(MASS)
+  library(deming)
 })
 wd <- "/mnt/gapp/work/bohan/transcriptional_sex_difference_analysis_pitfalls/bohan_ver"
 setwd(wd)
@@ -69,13 +71,13 @@ tmp <- SEtools::svacor(se, ~ 0 + group, numSVmethod = "be", method = "vst")
 tmp <- SEtools::svacor(se, ~ 0 + group, numSVmethod = "leek", method = "vst")
 # we use 6 SVs as "BE" suggested
 se <- SEtools::svacor(se, ~ 0 + group, n.sv = 6, method = "vst")
-se <- log2FC(se, "corrected", controls = grep("Ctrl", se$group))  # calculate logFC relative to the mean of control samples
+se <- log2FC(se, "corrected", controls = grep("Ctrl", se$group), isLog = TRUE)  # calculate logFC relative to the mean of control samples
 ```
 
 ## DEA
 
 ```{r}
-levels(se$Sex)
+se$Sex <- factor(se$Sex, levels = c("Male", "Female"))
 ```
 
 In this case, we use Male as reference level.
@@ -85,9 +87,9 @@ formula <- paste(grep("^SV[0-9]", colnames(colData(se)), value = TRUE), collapse
 formula <- as.formula(paste0("~", formula, "+Sex*Condition"))
 
 mm <- model.matrix(formula, data = as.data.frame(colData(se)))
-dge <- calcNormFactors(DGEList(assay(se)))
+dge <- calcNormFactors(DGEList(assay(se, "counts")))
 dge <- estimateDisp(dge, mm)
-fit <- glmQLFit(dge, mm, prior.count=0.5)
+fit <- glmQLFit(dge, mm)
 
 Results_stress <- as.data.frame(topTags(glmQLFTest(fit, grep("Condition", colnames(mm), value=TRUE)), Inf)) 
 # Results_stress selects both ConditionStress and SexFemale:ConditionStress
@@ -96,7 +98,7 @@ Results_stress <- as.data.frame(topTags(glmQLFTest(fit, grep("Condition", colnam
 Results <- as.data.frame(topTags(glmQLFTest(fit, grep("Condition|Sex", colnames(mm), value=TRUE)), Inf))
 # Answering the question: does anything related to Condition or Sex matter
 
-Results_sex <- as.data.frame(topTags(glmQLFTest(fit, "SexFemale"), Inf))
+Results_sex <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit, "SexFemale"), Inf)))
 # Results_sex only selects SexFemale
 # Answering the question: is there any Sex difference specifically at the Condition reference level (Ctrl)
 
@@ -122,7 +124,7 @@ adj_PVals <- as.data.frame(adj_PVals)
 Results_interaction$staged.FDR <- adj_PVals[rownames(Results_interaction),]$"Interaction"
 
 intDEGs <- rownames(na.omit(Results_interaction[Results_interaction$staged.FDR < 0.05, ]))
-intDEGs
+# intDEGs
 ```
 
 ```{r}
@@ -131,15 +133,17 @@ intDEGs
 se_femaleRef <- se
 se_femaleRef$Sex <- relevel(se_femaleRef$Sex, ref = "Female")
 mm_femaleRef <- model.matrix(formula, data = as.data.frame(colData(se_femaleRef)))
-dge_femaleRef <- calcNormFactors(DGEList(assay(se_femaleRef)))
+dge_femaleRef <- calcNormFactors(DGEList(assay(se_femaleRef, "counts")))
 dge_femaleRef <- estimateDisp(dge_femaleRef, mm_femaleRef)
-fit_femaleRef <- glmQLFit(dge_femaleRef, mm_femaleRef, prior.count = 0.5)
+fit_femaleRef <- glmQLFit(dge_femaleRef, mm_femaleRef)
 Results_F <- addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_femaleRef, "ConditionStress"),Inf))) 
 # Answering the question: is there any Stress effect in females (becase now female is the reference sex)
 F_signif <- rownames(Results_F[Results_F$FDR < 0.05, ])
 ```
 
-## A. Volcano plot of interaction genes
+Above you can see, we need to change the reference sex to get the results. It's complex and not elegant. In the reference anlaysis, we introduced the contrast-based method, which allows us to write all the contrasts in one matrix and run the fitting only once.
+
+### Supp Note Figure 1.1 A. Volcano plot of interaction genes
 
 Use volcano plot to show the interaction results.
 
@@ -150,7 +154,7 @@ sup_fig_coef_a <- volcano(Results_interaction, logFC = logFC, signif = staged.FD
 sup_fig_coef_a
 ```
 
-## B. Heatmap of interaction genes
+### Supp Note Figure 1.1 B. Heatmap of interaction genes
 
 Use heatmap to show the interaction results.
 
@@ -175,19 +179,20 @@ sup_fig_coef_b <- sechm(
 sup_fig_coef_b
 ```
 
-## C. The correlation of interaction logFC and baseline logFC between sexes
+### Supp Note Figure 1.1 C. The correlation of interaction logFC and baseline logFC between sexes
 
 ```{r}
 Results_interaction$logFC.Sex <- Results_sex[row.names(Results_interaction), "logFC"]
-Results_interaction$logFC.stressMales <- Results_M[row.names(Results_interaction), "logFC"] 
+Results_interaction$SE.Sex <- Results_sex[row.names(Results_interaction), "SE"]
 
 Results_interaction2 <- Results_interaction[which(Results_interaction$staged.FDR < 0.15 & abs(Results_interaction$logFC) > 0.1),]
 ct <- cor.test(Results_interaction2$logFC, Results_interaction2$logFC.Sex)
+
 sup_fig_coef_c <- ggplot(Results_interaction2, aes(logFC.Sex, logFC)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
   geom_point() + 
-  geom_smooth(formula = y ~ 0 + x, method = "lm") + 
+  geom_deming(Results_interaction2, "logFC.Sex", "logFC", "SE.Sex", "SE", label = FALSE) +
   theme_bw() +
   labs(x = "Baseline logFC between sexes", y = "Sex:Stress interaction logFC") +
   annotate("text", x = -Inf, y = -Inf, label = paste0(" R=", round(ct$estimate,2)," ***\n"), hjust = 0, vjust = 0)
@@ -217,7 +222,7 @@ intDEGs2
 
 ```
 
-## D. Comparison of logFCs upon Stress in males and females 
+### Supp Note Figure 1.1 D. Comparison of logFCs upon Stress in males and females 
 
 ```{r}
 merge_M_F <- merge(Results_M, Results_F, by = "row.names", suffix = c(".males", ".females"))
@@ -229,7 +234,7 @@ merge_M_F <- merge_M_F[which(merge_M_F$Row.names %in% intDEGs2 & merge_M_F$prote
 sup_fig_coef_d <- ggplot(merge_M_F, aes(logFC.males, logFC.females)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
-  geom_abline(slope=1) +
+  geom_abline(slope = 1, linetype = "dashed") +
   geom_segment(aes(y=low.females, yend=high.females), color="grey") + 
   geom_segment(aes(x=low.males, xend=high.males), color="grey") + 
   theme_bw() + 
@@ -240,7 +245,7 @@ sup_fig_coef_d <- ggplot(merge_M_F, aes(logFC.males, logFC.females)) +
 sup_fig_coef_d
 ```
 
-## E. Heatmap of protein-coding genes with significant Sex*Stress interaction
+### Supp Note Figure 1.1 E. Heatmap of protein-coding genes with significant Sex*Stress interaction
 
 ```{r}
 cands2 <- intersect(intDEGs2, row.names(se)[which(rowData(se)$proteinCoding)])
@@ -273,7 +278,7 @@ gsub(".+\\.","", rownames(top10cand))
 
 They are the same genes from the top10 candidates from the reference analysis.
 
-## F. Compare with Brivio geneset
+### Supp Note Figure 1.1 F. Compare with Brivio geneset
 
 ```{r}
 brivioGenes <- tools::toTitleCase(tolower(readLines("./datasets/BrivioSexStressGenes2.txt")))
@@ -283,8 +288,10 @@ overlap_gene <- intersect(brivioGenes, intDEGs)
 # only Mthfr overlaps
 
 merge_M_F <- merge(Results_M, Results_F, by="row.names", suffix=c(".males",".females"))
+
 merge_M_F_brivio <- merge_M_F[which(merge_M_F$Row.names %in% brivioGenes),]
 ct <- cor.test(merge_M_F_brivio$logFC.males, merge_M_F_brivio$logFC.females)
+
 sup_fig_coef_f <- ggplot(merge_M_F_brivio, aes(logFC.males, logFC.females)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
@@ -294,7 +301,8 @@ sup_fig_coef_f <- ggplot(merge_M_F_brivio, aes(logFC.males, logFC.females)) +
   theme_bw() + 
   theme(axis.title = element_text(size = 10)) + 
   geom_point() + 
-  geom_smooth(formula = y ~ 0 + x, method = "lm") + 
+  geom_deming(merge_M_F_brivio, "logFC.males", "logFC.females", "SE.males", "SE.females", 
+              delta = TRUE, label = FALSE) + # Deming regression
   ggrepel::geom_text_repel(data = merge_M_F_brivio[which(abs(merge_M_F_brivio$logFC.males) > 0.25 | abs(merge_M_F_brivio$logFC.females) > 0.25), ],
     aes(label = gsub(".+\\.","",Row.names)), max.overlaps = 30, min.segment.length = 0, size = 3) +
   ggrepel::geom_text_repel(data = merge_M_F_brivio[which(merge_M_F_brivio$Row.names %in% overlap_gene), ],
@@ -304,13 +312,15 @@ sup_fig_coef_f <- ggplot(merge_M_F_brivio, aes(logFC.males, logFC.females)) +
 sup_fig_coef_f
 ```
 
-## G. Slope regression
+### Supp Note Figure 1.1 G. Slope regression
 
-In next chunk we ask: does female stress response differ systematically from male response? To answer this, we fit a regression of (female logFC - male logFC) ~ male logFC. We did this in three different gene sets: DEGs from full dataset; balanced DEGs; DEGs from balanced data.
+In next chunk we ask: does female stress response differ systematically from male response? To answer this, we fit a regression of female logFC ~ male logFC and compare it to y = x. We did this in three different gene sets: DEGs from full dataset; balanced DEGs; DEGs from balanced data.
 
 ```{r}
+# ======= Deming regression =======
+merge_M_F <- merge(Results_M, Results_F, by = "row.names", suffix = c(".males", ".females"))
+
 # Gene set 1. DEGs from differential analysis of the full dataset, both sexes pooled
-merge_M_F <- merge(Results_M, Results_F, by = "row.names", suffix = c(".males",".females"))
 m1 <- merge_M_F[which(merge_M_F$Row.names %in% row.names(Results_stress)[which(Results_stress$FDR < 0.05)]),]
 # Here this gene set is selected form the analysis which is dominated by males (more samples in the data). 
 # So we might have detected more DEGs in males (since we have more power there), which could have led to a bias towards males
@@ -347,37 +357,56 @@ suppressMessages(suppressWarnings(invisible(capture.output(
     se_sub <- SEtools::svacor(se_sub, ~ 0 + group, n.sv = 2, method = "vst")
   ))))
 
+# first: male as sex baseline
+se_sub$Sex <- factor(se_sub$Sex, levels = c("Male", "Female"))
 # DEA
-formula <- paste(grep("^SV[0-9]", colnames(colData(se_sub)), value = TRUE), collapse = "+")
-formula <- as.formula(paste0("~", formula, "+Sex*Condition"))
-mm <- model.matrix(formula, data = as.data.frame(colData(se_sub)))
-dge <- calcNormFactors(DGEList(assay(se_sub)))
-dge <- estimateDisp(dge, mm)
-fit <- glmQLFit(dge, mm, prior.count=0.5)
+formula_M <- paste(grep("^SV[0-9]", colnames(colData(se_sub)), value = TRUE), collapse = "+")
+formula_M <- as.formula(paste0("~", formula_M, "+Sex*Condition"))
+mm_M <- model.matrix(formula_M, data = as.data.frame(colData(se_sub)))
+dge_M <- calcNormFactors(DGEList(assay(se_sub, "counts")))
+dge_M <- estimateDisp(dge_M, mm_M)
+fit_M <- glmQLFit(dge_M, mm_M)
 
-Results_stress_balanceddata <- as.data.frame(topTags(glmQLFTest(fit, grep("Condition", colnames(mm), value=TRUE)), Inf)) 
+Results_stress_m3 <- as.data.frame(topTags(glmQLFTest(fit_M, grep("Condition", colnames(mm_M), value=TRUE)), Inf)) 
+Results_M_m3 <-  addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_M, "ConditionStress"),Inf))) 
 
-m3 <- merge_M_F[merge_M_F$Row.names %in% rownames(Results_stress_balanceddata)[Results_stress_balanceddata$FDR < 0.05], ]
+# Second: change to female as sex baseline, to get Results_F
+se_sub$Sex <- factor(se_sub$Sex, levels = c("Female", "Male"))
+# DEA
+formula_F <- paste(grep("^SV[0-9]", colnames(colData(se_sub)), value = TRUE), collapse = "+")
+formula_F <- as.formula(paste0("~", formula_F, "+Sex*Condition"))
+mm_F <- model.matrix(formula_F, data = as.data.frame(colData(se_sub)))
+dge_F <- calcNormFactors(DGEList(assay(se_sub, "counts")))
+dge_F <- estimateDisp(dge_F, mm_F)
+fit_F <- glmQLFit(dge_F, mm_F)
+
+Results_F_m3 <-  addlogFCSE(as.data.frame(topTags(glmQLFTest(fit_F, "ConditionStress"),Inf))) 
+
+merge_M_F_m3 <- merge(Results_M_m3, Results_F_m3, by = "row.names", suffix = c(".males", ".females"))
+
+m3 <- merge_M_F_m3[merge_M_F_m3$Row.names %in% rownames(Results_stress_m3)[Results_stress_m3$FDR < 0.05], ]
 nrow(m3)
 # the number of DEGs are decent
 
-# Linear regression on three gene sets: do females respond less than males?
-# For each gene set: (femaleLogFC - maleLogFC) ~ maleLogFC
-stats <- as.data.frame(t(sapply(list(full = m1, balancedDEGs = m2, balancedData = m3), \(x){
-  coef(summary(lm(logFC.females - logFC.males ~ 0 + logFC.males, data = x)))[,-3]
-  })))
-stats$lab <- paste0(" ", row.names(stats), ": ", round(stats[,1], 3), "; p=", round(stats[,3], 4))
+# regression 
+stats <- do.call(rbind, lapply(list(full = m1, balancedDEGs = m2, balancedData = m3), fit_deming))
+stats
+anno_stat <- c(
+  sprintf(" slope = 1 + %s", "\u0394"),
+  sprintf(" %s: %s=%.3f [%.3f, %.3f]", rownames(stats), "\u0394", stats$Estimate, stats$lower, stats$upper)
+)
 
 sup_fig_coef_g <- ggplot(m1, aes(logFC.males, logFC.females)) + 
   geom_vline(xintercept = 0, colour = "darkgray") +
   geom_hline(yintercept = 0, colour = "darkgray") + 
   theme_bw() + 
   coord_cartesian(xlim = c(-2.5, 2.5), ylim = c(-1.5, 2.5)) + 
-  geom_abline(slope = 1) + geom_point(alpha = 0.1, size = 0.3) + 
-  geom_smooth(formula = y ~ 0 + x, method = "lm") +
-  labs(x = "logFC upon Stress in males", y = "logFC upon Stress in females") +
+  geom_abline(slope = 1) + 
+  geom_point(alpha = 0.1, size = 0.3) + 
+  geom_deming(m1, label = FALSE) +
+   labs(x = "logFC upon Stress in males", y = "logFC upon Stress in females") +
   theme(axis.title = element_text(size = 10)) + 
-  annotate("text", label = paste0("\n",paste(stats$lab, collapse = "\n")), x = -Inf, y = Inf, hjust = 0, vjust = 1, size = 4)
+  annotate("text", label = paste(anno_stat, collapse = "\n"), x = -Inf, y = Inf, hjust = 0, vjust = 1.2, size = 3)
 sup_fig_coef_g
 ```
 
@@ -385,14 +414,7 @@ sup_fig_coef_g
 
 ```{r}
 # save the result
-stress_degs_MFunion <- union(M_signif, F_signif) 
-stressed_animals <- se[,se$Condition == "Stress"]$SampleName
-mean_log2fc <- rowMeans(assay(se, "log2FC")[stress_degs_MFunion, stressed_animals])
-filtered_stress_degs_MFunion <- mean_log2fc[abs(mean_log2fc) > 0.1]
-
 DEGs <- list(
-  MF_union_stress_degs = stress_degs_MFunion,
-  MF_stress_degs_filtered = filtered_stress_degs_MFunion,
   Interaction_degs_stageR_by_allResults = intDEGs, 
   Interaction_degs_stageR_by_subsetResults = intDEGs2)
 
@@ -405,7 +427,6 @@ saveRDS(coef_obj, "./objects/coef_obj.rds")
 # Figure summary
 
 ```{r, warning = FALSE, message = FALSE, fig.width = 10, fig.height = 10, out.width = "100%"}
-pdf("./supplements/supp_coefficient_analysis.pdf", width = 10, height = 10)
 supp_coef <- plot_grid(
               plot_grid(sup_fig_coef_a + theme(legend.position = "none"), 
                         as.ggplot(function() draw(sup_fig_coef_b, merge_legends = TRUE)) + theme(plot.margin = margin(0, 0, 22, 15)), 
@@ -416,11 +437,11 @@ supp_coef <- plot_grid(
                         labels = LETTERS[4:5]),
               plot_grid(sup_fig_coef_f, 
                         sup_fig_coef_g, 
-                        scale = 0.98, labels = LETTERS[6:7], nrow = 1, rel_widths = c(3,4)),
+                        scale = 0.98, labels = LETTERS[6:7], nrow = 1, rel_widths = c(1,1)),
               nrow = 3)
 supp_coef
 
-pdf("./supplements/supp_coefficient_analysis.pdf", width = 10, height = 10)
+cairo_pdf("./supplements/supp_coefficient_analysis.pdf", width = 10, height = 10)
 supp_coef
 dev.off()
 ```
